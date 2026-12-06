@@ -11,6 +11,25 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 syst
 .app { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; max-width: 1320px; margin: 0 auto; padding: 20px; }
 .stage { display: flex; align-items: center; justify-content: center; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; position: sticky; top: 20px; align-self: start; }
 canvas { display: block; width: 100%; max-width: min(100%, calc(100vh - 80px)); aspect-ratio: 1; border-radius: 6px; }
+.cut-stage { position: relative; }
+.cut-editor {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  width: calc(100% - 32px);
+  height: calc(100% - 32px);
+  max-width: min(calc(100% - 32px), calc(100vh - 112px));
+  max-height: min(calc(100% - 32px), calc(100vh - 112px));
+  aspect-ratio: 1;
+  margin: auto;
+  right: 16px;
+  bottom: 16px;
+  pointer-events: none;
+  overflow: visible;
+}
+.cut-editor path { fill: none; stroke: var(--accent); stroke-width: 0.6; vector-effect: non-scaling-stroke; }
+.cut-editor circle { fill: var(--accent); stroke: var(--accent-ink); stroke-width: 0.5; vector-effect: non-scaling-stroke; pointer-events: all; cursor: grab; }
+.cut-editor circle:active { cursor: grabbing; }
 .side { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: flex; flex-direction: column; gap: 18px; }
 .heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 h1 { font-size: 22px; margin: 0; }

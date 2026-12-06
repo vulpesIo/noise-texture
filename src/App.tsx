@@ -33,6 +33,11 @@ const createDesign = () => ({
     steps: 0, offsetX: 0, offsetY: 0, res: 512,
   },
   corners: { topLeft: 0, topRight: 0, bottomRight: 0, bottomLeft: 0 },
+  cut: {
+    corner: null,
+    handle1: { x: 0.33, y: 0.25 },
+    handle2: { x: 0.66, y: 0.25 },
+  },
 })
 
 function historyReducer(state, action) {
@@ -89,18 +94,19 @@ function StopRow({ stop, canRemove, onChange, onRemove }) {
 
 function App() {
   const canvasRef = useRef(null)
+  const [draggingHandle, setDraggingHandle] = useState(null)
   const [history, dispatch] = useReducer(historyReducer, null, () => ({
     present: createDesign(),
     past: [],
   }))
-  const { stops, seed, p, corners } = history.present
+  const { stops, seed, p, corners, cut } = history.present
   const [paste, setPaste] = useState('')
   const [msg, setMsg] = useState('')
 
   useEffect(() => {
-    const id = requestAnimationFrame(() => renderNoise(canvasRef.current, { ...p, seed }, stops, corners))
+    const id = requestAnimationFrame(() => renderNoise(canvasRef.current, { ...p, seed }, stops, corners, cut))
     return () => cancelAnimationFrame(id)
-  }, [p, seed, stops, corners])
+  }, [p, seed, stops, corners, cut])
 
   const sorted = [...stops].sort((a, b) => a.pos - b.pos)
   const gradient = `linear-gradient(90deg, ${sorted.map((s) => `${s.color} ${s.pos}%`).join(', ')})`
@@ -151,13 +157,71 @@ function App() {
     })
   }
 
+  const selectCornerCut = (corner) => {
+    const handles = {
+      topLeft: [{ x: 0.67, y: 0.33 }, { x: 0.33, y: 0.67 }],
+      topRight: [{ x: 0.33, y: 0.33 }, { x: 0.67, y: 0.67 }],
+      bottomRight: [{ x: 0.67, y: 0.33 }, { x: 0.33, y: 0.67 }],
+      bottomLeft: [{ x: 0.33, y: 0.33 }, { x: 0.67, y: 0.67 }],
+    }
+    const [handle1, handle2] = handles[corner]
+    change((design) => ({ ...design, cut: { corner, handle1, handle2 } }))
+  }
+
+  const moveCutHandle = (event) => {
+    if (!draggingHandle) return
+    const rect = canvasRef.current.getBoundingClientRect()
+    const point = {
+      x: Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (event.clientY - rect.top) / rect.height)),
+    }
+    change((design) => ({
+      ...design,
+      cut: { ...design.cut, [draggingHandle]: point },
+    }))
+  }
+
   return (
     <div className="app">
-      <div className="stage">
+      <div
+        className="stage cut-stage"
+        onPointerMove={moveCutHandle}
+        onPointerUp={() => setDraggingHandle(null)}
+        onPointerLeave={() => setDraggingHandle(null)}
+      >
         <canvas
           ref={canvasRef} width={512} height={512}
-          style={{ borderRadius: `${corners.topLeft}% ${corners.topRight}% ${corners.bottomRight}% ${corners.bottomLeft}%` }}
+          style={cut.corner ? undefined : { borderRadius: `${corners.topLeft}% ${corners.topRight}% ${corners.bottomRight}% ${corners.bottomLeft}%` }}
         />
+        {cut.corner && (
+          <svg className="cut-editor" viewBox="0 0 100 100" aria-label="Bezier cut editor">
+            <path
+              d={cut.corner === 'topLeft'
+                ? `M 100 0 C ${cut.handle1.x * 100} ${cut.handle1.y * 100}, ${cut.handle2.x * 100} ${cut.handle2.y * 100}, 0 100`
+                : cut.corner === 'topRight'
+                  ? `M 0 0 C ${cut.handle1.x * 100} ${cut.handle1.y * 100}, ${cut.handle2.x * 100} ${cut.handle2.y * 100}, 100 100`
+                  : cut.corner === 'bottomRight'
+                    ? `M 0 100 C ${cut.handle1.x * 100} ${cut.handle1.y * 100}, ${cut.handle2.x * 100} ${cut.handle2.y * 100}, 100 0`
+                    : `M 100 100 C ${cut.handle1.x * 100} ${cut.handle1.y * 100}, ${cut.handle2.x * 100} ${cut.handle2.y * 100}, 0 0`}
+            />
+            <circle
+              cx={cut.handle1.x * 100} cy={cut.handle1.y * 100} r="1.8"
+              onPointerDown={(event) => {
+                event.preventDefault()
+                event.currentTarget.setPointerCapture(event.pointerId)
+                setDraggingHandle('handle1')
+              }}
+            />
+            <circle
+              cx={cut.handle2.x * 100} cy={cut.handle2.y * 100} r="1.8"
+              onPointerDown={(event) => {
+                event.preventDefault()
+                event.currentTarget.setPointerCapture(event.pointerId)
+                setDraggingHandle('handle2')
+              }}
+            />
+          </svg>
+        )}
       </div>
 
       <aside className="side">
@@ -220,6 +284,33 @@ function App() {
             </div>
           ))}
           <div className="hint">A radius above 0 clips that corner; the noise stays in place.</div>
+        </section>
+
+        <section>
+          <h2>Clip a corner</h2>
+          <div className="row">
+            {[['topLeft', 'Top left'], ['topRight', 'Top right'], ['bottomRight', 'Bottom right'], ['bottomLeft', 'Bottom left']].map(([corner, label]) => (
+              <button
+                key={corner}
+                className={cut.corner === corner ? 'primary' : ''}
+                onClick={() => selectCornerCut(corner)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+          {cut.corner && (
+            <>
+              <div className="row">
+                <button onClick={() => selectCornerCut(cut.corner)}>Reset curve</button>
+                <button onClick={() => change((design) => ({
+                  ...design,
+                  cut: { corner: null, handle1: design.cut.handle1, handle2: design.cut.handle2 },
+                }))}>Remove cut</button>
+              </div>
+              <div className="hint">The selected corner is removed. Drag the handles to shape the line between its neighboring corners; the image has three sides.</div>
+            </>
+          )}
         </section>
 
         <section>

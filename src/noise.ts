@@ -1,8 +1,50 @@
 // ---------- colors ----------
-let ctx
-export function parseColor(str) {
+export type RGB = [number, number, number]
+
+export type ColorStop = {
+  color: string
+  pos: number
+}
+
+export type NoiseParams = {
+  res: number
+  seed: number
+  scale: number
+  octaves: number
+  offsetX: number
+  offsetY: number
+  contrast: number
+  steps: number
+  persistence: number
+  lacunarity: number
+}
+
+export type Corners = {
+  topLeft?: number
+  topRight?: number
+  bottomRight?: number
+  bottomLeft?: number
+}
+
+export type BezierHandle = {
+  x: number
+  y: number
+}
+
+export type CutCorner = 'topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft'
+
+export type CornerCut = {
+  corner: CutCorner | null
+  handle1: BezierHandle
+  handle2: BezierHandle
+}
+
+let ctx: CanvasRenderingContext2D | null
+
+export function parseColor(str: string): RGB | null {
   if (!str) return null
   ctx = ctx || document.createElement('canvas').getContext('2d')
+  if (!ctx) return null
   let s = str.trim()
   if (/^([0-9a-f]{3}|[0-9a-f]{6})$/i.test(s)) s = '#' + s
   ctx.fillStyle = '#010203'
@@ -13,18 +55,24 @@ export function parseColor(str) {
     if (ctx.fillStyle === '#040506') return null
   }
   const c = ctx.fillStyle
-  if (c[0] === '#') return [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16))
-  return c.match(/[\d.]+/g).slice(0, 3).map((n) => Math.round(Number(n)))
+  if (c[0] === '#') {
+    return [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)) as RGB
+  }
+  const channels = c.match(/[\d.]+/g)
+  return channels
+    ? (channels.slice(0, 3).map((n) => Math.round(Number(n))) as RGB)
+    : null
 }
 
-export const toHex = (rgb) => '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('')
+export const toHex = (rgb: readonly number[]) =>
+  '#' + rgb.map((v) => v.toString(16).padStart(2, '0')).join('')
 
 // Splits "red, #00f  rgb(1, 2, 3)" into separate color strings
-export function splitColors(text) {
+export function splitColors(text: string): string[] {
   return text.split(/[;\n]+|,(?![^(]*\))|\s+(?![^(]*\))/).map((t) => t.trim()).filter(Boolean)
 }
 
-function buildLut(stops) {
+function buildLut(stops: readonly ColorStop[]): Uint8ClampedArray {
   const s = stops
     .map((x) => ({ p: x.pos, c: parseColor(x.color) || [0, 0, 0] }))
     .sort((a, b) => a.p - b.p)
@@ -42,7 +90,7 @@ function buildLut(stops) {
 }
 
 // ---------- noise ----------
-function mulberry32(a) {
+function mulberry32(a: number): () => number {
   return () => {
     a |= 0; a = (a + 0x6d2b79f5) | 0
     let t = Math.imul(a ^ (a >>> 15), 1 | a)
@@ -51,7 +99,7 @@ function mulberry32(a) {
   }
 }
 
-function makePerm(seed) {
+function makePerm(seed: number): Uint8Array {
   const r = mulberry32(seed)
   const p = Array.from({ length: 256 }, (_, i) => i)
   for (let i = 255; i > 0; i--) {
@@ -63,11 +111,13 @@ function makePerm(seed) {
   return perm
 }
 
-const G = [[1, 1], [-1, 1], [1, -1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1]]
-const fade = (t) => t * t * t * (t * (t * 6 - 15) + 10)
-const lerp = (a, b, t) => a + t * (b - a)
+const G: readonly (readonly [number, number])[] = [
+  [1, 1], [-1, 1], [1, -1], [-1, -1], [1, 0], [-1, 0], [0, 1], [0, -1],
+]
+const fade = (t: number): number => t * t * t * (t * (t * 6 - 15) + 10)
+const lerp = (a: number, b: number, t: number): number => a + t * (b - a)
 
-function perlin(perm, x, y) {
+function perlin(perm: Uint8Array, x: number, y: number): number {
   const X = Math.floor(x), Y = Math.floor(y)
   x -= X; y -= Y
   const xi = X & 255, yi = Y & 255
@@ -83,10 +133,17 @@ function perlin(perm, x, y) {
   return lerp(lerp(n00, n10, u), lerp(n01, n11, u), v)
 }
 
-export function renderNoise(canvas, p, stops, corners = {}) {
+export function renderNoise(
+  canvas: HTMLCanvasElement,
+  p: NoiseParams,
+  stops: readonly ColorStop[],
+  corners: Corners = {},
+  cut: CornerCut = { corner: null, handle1: { x: 0.33, y: 0.33 }, handle2: { x: 0.66, y: 0.66 } },
+): void {
   const n = p.res
   if (canvas.width !== n) { canvas.width = n; canvas.height = n }
   const c = canvas.getContext('2d')
+  if (!c) throw new Error('Could not get a 2D canvas context')
   const img = c.createImageData(n, n)
   const d = img.data
   const perm = makePerm(p.seed)
@@ -113,7 +170,7 @@ export function renderNoise(canvas, p, stops, corners = {}) {
     corners.bottomLeft || 0,
   ].map((radius) => n * radius / 100)
 
-  if (!(tl || tr || br || bl)) {
+  if (!(tl || tr || br || bl) && !cut.corner) {
     c.putImageData(img, 0, 0)
     return
   }
@@ -121,11 +178,36 @@ export function renderNoise(canvas, p, stops, corners = {}) {
   const image = document.createElement('canvas')
   image.width = n
   image.height = n
-  image.getContext('2d').putImageData(img, 0, 0)
+  const imageContext = image.getContext('2d')
+  if (!imageContext) throw new Error('Could not get a 2D canvas context')
+  imageContext.putImageData(img, 0, 0)
 
   c.clearRect(0, 0, n, n)
   c.save()
   c.beginPath()
+
+  if (cut.corner) {
+    const h1 = { x: cut.handle1.x * n, y: cut.handle1.y * n }
+    const h2 = { x: cut.handle2.x * n, y: cut.handle2.y * n }
+    if (cut.corner === 'topLeft') {
+      c.moveTo(n, 0)
+      c.bezierCurveTo(h1.x, h1.y, h2.x, h2.y, 0, n)
+      c.lineTo(n, n)
+    } else if (cut.corner === 'topRight') {
+      c.moveTo(0, 0)
+      c.bezierCurveTo(h1.x, h1.y, h2.x, h2.y, n, n)
+      c.lineTo(0, n)
+    } else if (cut.corner === 'bottomRight') {
+      c.moveTo(0, 0)
+      c.lineTo(n, 0)
+      c.bezierCurveTo(h1.x, h1.y, h2.x, h2.y, 0, n)
+    } else {
+      c.moveTo(n, 0)
+      c.lineTo(n, n)
+      c.bezierCurveTo(h1.x, h1.y, h2.x, h2.y, 0, 0)
+    }
+    c.closePath()
+  } else {
   c.moveTo(tl, 0)
   c.lineTo(n - tr, 0)
   c.quadraticCurveTo(n, 0, n, tr)
@@ -136,6 +218,7 @@ export function renderNoise(canvas, p, stops, corners = {}) {
   c.lineTo(0, tl)
   c.quadraticCurveTo(0, 0, tl, 0)
   c.closePath()
+  }
   c.clip()
   c.drawImage(image, 0, 0)
   c.restore()
